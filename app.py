@@ -4,13 +4,13 @@ import streamlit as st
 import yfinance as yf
 
 st.set_page_config(
-    page_title="米国ETF 売買プラン（LONG・200MA）",
+    page_title="米国ETF 売買プラン（確定版）",
     layout="centered",
     initial_sidebar_state="collapsed",
 )
 
 st.markdown("### 米国ETF トレンド＆売買プラン")
-st.caption("LONG限定・SPY 200日線フィルター・1R資金管理（増し玉なし基準）")
+st.caption("LONG限定・SPY 200MA・20日騰落>2%・EMA30撤退基準")
 
 with st.expander("⚙️ 資金・リスク設定を変更する", expanded=False):
   capital_jpy = st.number_input(
@@ -26,13 +26,16 @@ with st.expander("⚙️ 資金・リスク設定を変更する", expanded=Fals
       value=1.5,
       step=0.25,
   )
+  min_ret_20d = st.slider(
+      "最低20日騰落率（%）", min_value=0.0, max_value=5.0, value=2.0, step=0.5
+  )
   usdjpy = st.number_input(
       "想定ドル円レート（円）", min_value=100.0, max_value=200.0, value=155.0, step=1.0
   )
 
 risk_jpy = capital_jpy * (risk_pct / 100.0)
 st.info(
-    f"**1R許容損失: ¥{risk_jpy:,.0f}** ｜ 最大DD目安(30%): ¥{capital_jpy * 0.3:,.0f}"
+    f"**1R許容損失: ¥{risk_jpy:,.0f}** ｜ 検証MaxDD目安: -13.7%（許容-30%）"
 )
 
 TICKERS = {
@@ -66,19 +69,19 @@ def load_market_data(tickers: list[str]) -> dict[str, pd.DataFrame]:
   result = {}
   for t in tickers:
     if t in raw and not raw[t].dropna().empty:
-      result[t] = raw[t].dropna().copy()
+      df = raw[t].dropna().copy()
+      result[t] = df
   return result
 
 
 if st.button("🔄 最新データに更新", use_container_width=True):
   st.cache_data.clear()
 
-with st.spinner("米国市場データ（200日線含む）を取得中..."):
+with st.spinner("米国市場データ（200MA・EMA30）を取得中..."):
   data = load_market_data(list(TICKERS.keys()))
 
 spy_df = data.get("SPY")
 market_bull = False
-spy_info = "SPYデータ取得不可"
 
 if spy_df is not None and len(spy_df) >= 200:
   spy_close = float(spy_df["Close"].iloc[-1])
@@ -103,7 +106,7 @@ signals = []
 
 for sym, name in TICKERS.items():
   df = data.get(sym)
-  if df is None or len(df) < 35:
+  if df is None or len(df) < 40:
     continue
 
   close = df["Close"]
@@ -114,8 +117,10 @@ for sym, name in TICKERS.items():
   ret_20d = (last_close / float(close.iloc[-21]) - 1.0) * 100.0
 
   ema20 = close.ewm(span=20, adjust=False).mean()
+  ema30 = close.ewm(span=30, adjust=False).mean()
   last_ema20 = float(ema20.iloc[-1])
-  ema_diff_pct = (last_close / last_ema20 - 1.0) * 100.0
+  last_ema30 = float(ema30.iloc[-1])
+  ema30_diff_pct = (last_close / last_ema30 - 1.0) * 100.0
 
   high_20d = float(high.iloc[-21:-1].max())
 
@@ -133,22 +138,23 @@ for sym, name in TICKERS.items():
   shares = max(int(risk_jpy // (stop_dist_usd * usdjpy)), 0)
   notional_jpy = int(shares * last_close * usdjpy)
 
-  if ret_20d > 0 and last_close > last_ema20:
-    regime = "強（LONG適格）"
-  elif ret_20d < 0 and last_close < last_ema20:
-    regime = "弱（見送り）"
+  is_qualified = ret_20d > min_ret_20d and last_close > last_ema20
+  if is_qualified:
+    regime = "適格（勢いあり）"
+  elif ret_20d > 0 and last_close > last_ema20:
+    regime = "弱い上昇（20日騰落不足）"
   else:
-    regime = "中立/混在"
+    regime = "対象外"
 
   is_breakout = last_close > high_20d
-  if market_bull and regime == "強（LONG適格）" and is_breakout and shares > 0:
+  if market_bull and is_qualified and is_breakout and shares > 0:
     stop_price = last_close - stop_dist_usd
     signals.append({
         "sym": sym,
         "name": name,
         "price": round(last_close, 2),
         "stop": round(stop_price, 2),
-        "ema20": round(last_ema20, 2),
+        "ema30": round(last_ema30, 2),
         "shares": shares,
         "notional": notional_jpy,
     })
@@ -158,11 +164,11 @@ for sym, name in TICKERS.items():
       "名称": name,
       "終値($)": round(last_close, 2),
       "20日(%)": round(ret_20d, 1),
-      "EMA20乖離(%)": round(ema_diff_pct, 1),
-      "環境": regime,
+      "EMA30乖離(%)": round(ema30_diff_pct, 1),
+      "判定": regime,
   })
 
-st.markdown("#### 1. 今日のLONGシグナル（SPY > 200MA時のみ）")
+st.markdown("#### 1. 今日のLONGシグナル（同時保有上限：3枠）")
 if signals:
   for s in signals:
     with st.container(border=True):
@@ -170,10 +176,10 @@ if signals:
       c1, c2 = st.columns(2)
       c1.metric("試し玉株数", f"{s['shares']} 株", f"約 ¥{s['notional']:,}")
       c2.metric("目安価格 / 損切り", f"${s['price']}", f"SL: ${s['stop']}")
-      st.caption(f"撤退目安（終値EMA20割れ）: **${s['ema20']}**")
+      st.caption(f"撤退目安（終値EMA30割れ）: **${s['ema30']}**")
 else:
   st.info(
-      "新規LONGシグナルはありません（地合い条件または20日高値ブレイク未達・待機フェーズ）。"
+      "新規LONGシグナルはありません（地合い・20日騰落率・20日高値ブレイクのいずれか未達）。"
   )
 
 st.markdown("#### 2. 14銘柄 環境ランキング")
