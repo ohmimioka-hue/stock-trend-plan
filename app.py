@@ -35,6 +35,18 @@ def save_json(path: Path, obj):
   )
 
 
+def calc_atr14_series(df: pd.DataFrame) -> pd.Series:
+  tr = pd.concat(
+      [
+          df["High"] - df["Low"],
+          (df["High"] - df["Close"].shift(1)).abs(),
+          (df["Low"] - df["Close"].shift(1)).abs(),
+      ],
+      axis=1,
+  ).max(axis=1)
+  return tr.rolling(14).mean()
+
+
 if "positions" not in st.session_state:
   st.session_state.positions = load_json(POS_FILE, [])
 if "closed_trades" not in st.session_state:
@@ -108,10 +120,10 @@ if st.button("🔄 最新市場データを更新", use_container_width=True):
 with st.spinner("33銘柄とSPYの市場データを取得中..."):
   data = load_market_data(ALL_TICKERS)
 
-# 確定損益の集計
-closed_df = pd.DataFrame(st.session_state.closed_trades)
+# 確定損益の全体集計（基準資金計算用）
+all_closed_df = pd.DataFrame(st.session_state.closed_trades)
 realized_pnl_jpy = (
-    float(closed_df["pnl_jpy"].sum()) if not closed_df.empty else 0.0
+    float(all_closed_df["pnl_jpy"].sum()) if not all_closed_df.empty else 0.0
 )
 current_capital_jpy = capital_init + realized_pnl_jpy
 risk_jpy = current_capital_jpy * (risk_pct / 100.0)
@@ -183,14 +195,13 @@ for idx, pos in enumerate(st.session_state.positions):
 
 total_equity_jpy = current_capital_jpy + unrealized_total_jpy
 
-# 上部サマリー
 m1, m2, m3 = st.columns(3)
 m1.metric(
     "総資産目安",
     f"¥{total_equity_jpy:,.0f}",
     f"{total_equity_jpy - capital_init:+,.0f}円",
 )
-m2.metric("確定損益", f"¥{realized_pnl_jpy:+,.0f}")
+m2.metric("累計確定損益", f"¥{realized_pnl_jpy:+,.0f}")
 m3.metric("含み損益", f"¥{unrealized_total_jpy:+,.0f}")
 
 st.caption(
@@ -218,23 +229,16 @@ with tab_sig:
         continue
       close = df["Close"]
       high = df["High"]
-      low = df["Low"]
 
       last_close = float(close.iloc[-1])
       ret_20d = (last_close / float(close.iloc[-21]) - 1.0) * 100.0
       ema20 = float(close.ewm(span=20, adjust=False).mean().iloc[-1])
       ema30 = float(close.ewm(span=30, adjust=False).mean().iloc[-1])
       h20 = float(high.iloc[-21:-1].max())
+      atr14 = float(calc_atr14_series(df).iloc[-1])
 
-      tr = pd.concat(
-          [
-              high - low,
-              (high - close.shift(1)).abs(),
-              (low - close.shift(1)).abs(),
-          ],
-          axis=1,
-      ).max(axis=1)
-      atr14 = float(tr.rolling(14).mean().iloc[-1])
+      if np.isnan(atr14):
+        continue
 
       stop_dist_usd = max(atr14 * atr_mult, 0.01)
       stop_price = last_close - stop_dist_usd
@@ -287,16 +291,23 @@ with tab_sig:
   if not market_bull:
     st.info("SPYが200MAを下回っているため、新規LONGシグナルはありません。")
   elif open_slots == 0:
-    st.info(f"同時保有上限（{max_positions}枠）に達しているため、新規エントリーは見送りです。")
+    st.info(
+        f"同時保有上限（{max_positions}枠）に達しているため、新規エントリーは見送りです。"
+    )
   elif not signals:
     st.info("条件を満たす新規LONGシグナルはありません。")
   else:
     for s in signals[:open_slots]:
       with st.container(border=True):
-        st.markdown(f"**{s['sym']} ({s['sec']})** — `LONG`（20日: {s['ret_20d']:+.1f}%）")
+        st.markdown(
+            f"**{s['sym']} ({s['sec']})** — `LONG`（20日:"
+            f" {s['ret_20d']:+.1f}%）"
+        )
         c1, c2 = st.columns(2)
         c1.metric("試し玉株数", f"{s['shares']} 株", f"約 ¥{s['notional']:,}")
-        c2.metric("目安価格 / 初期SL", f"${s['close']:.2f}", f"SL: ${s['stop']:.2f}")
+        c2.metric(
+            "目安価格 / 自動SL", f"${s['close']:.2f}", f"SL: ${s['stop']:.2f}"
+        )
         st.caption(f"撤退目安（終値EMA30割れ）: **${s['ema30']:.2f}**")
     if len(signals) > open_slots:
       st.caption(
@@ -312,25 +323,58 @@ with tab_sig:
   )
 
 # ==========================================
-# タブ2: 保有中管理
+# タブ2: 保有中管理（初期SL自動計算）
 # ==========================================
 with tab_pos:
-  st.markdown("#### 保有ポジションの追加")
+  st.markdown("#### 保有ポジションの追加（初期SL自動計算）")
+  add_sym = st.selectbox("銘柄を選択", STOCKS, key="select_add_sym")
+  sym_df = data.get(add_sym)
+  default_entry = (
+      round(float(sym_df["Close"].iloc[-1]), 2)
+      if sym_df is not None and not sym_df.empty
+      else 100.0
+  )
+  default_atr = (
+      float(calc_atr14_series(sym_df).iloc[-1])
+      if sym_df is not None and len(sym_df) >= 15
+      else 2.0
+  )
+  if np.isnan(default_atr):
+    default_atr = 2.0
+
+  auto_stop_dist = max(default_atr * atr_mult, 0.01)
+  auto_sl = round(max(default_entry - auto_stop_dist, 0.01), 2)
+  auto_shares = max(int(risk_jpy // (auto_stop_dist * usdjpy)), 1)
+
+  st.caption(
+      f"最新14日ATR: **${default_atr:.2f}** × {atr_mult}倍 ＝ 損切り幅"
+      f" **${auto_stop_dist:.2f}**（1R目安株数: {auto_shares}株）"
+  )
+
   with st.form("add_pos_form", clear_on_submit=True):
     fc1, fc2 = st.columns(2)
-    add_sym = fc1.selectbox("銘柄", STOCKS)
-    add_shares = fc2.number_input("株数", min_value=1, value=10, step=1)
-    fc3, fc4 = st.columns(2)
-    add_entry = fc3.number_input(
-        "約定単価 ($)", min_value=0.01, value=100.0, step=0.01, format="%.2f"
+    add_entry = fc1.number_input(
+        "約定単価 ($)",
+        min_value=0.01,
+        value=float(default_entry),
+        step=0.01,
+        format="%.2f",
     )
-    add_sl = fc4.number_input(
-        "初期損切りSL ($)", min_value=0.01, value=95.0, step=0.01, format="%.2f"
+    add_shares = fc2.number_input(
+        "株数", min_value=1, value=int(auto_shares), step=1
     )
-    submitted_add = st.form_submit_button(
-        "➕ 保有ポジションを登録", use_container_width=True
+
+    # 約定単価が変わった場合も「約定単価 - 最新ATR×倍率」を自動算出して初期値に反映
+    recalc_sl = round(max(float(add_entry) - auto_stop_dist, 0.01), 2)
+    add_sl = st.number_input(
+        "初期損切りSL ($) ※自動計算値（必要なら微調整可）",
+        min_value=0.01,
+        value=float(recalc_sl),
+        step=0.01,
+        format="%.2f",
     )
-    if submitted_add:
+
+    if st.form_submit_button("➕ 保有ポジションを登録", use_container_width=True):
       if len(st.session_state.positions) >= max_positions:
         st.error(f"同時保有上限（{max_positions}枠）を超えています。")
       elif add_sym in held_tickers:
@@ -351,11 +395,10 @@ with tab_pos:
   else:
     for pc in pos_cards:
       with st.container(border=True):
-        top_msg = (
+        st.markdown(
             f"**{pc['sym']}**｜{pc['shares']}株 @ ${pc['entry']:.2f}"
             f"（現在値 ${pc['last_close']:.2f}）"
         )
-        st.markdown(top_msg)
         if pc["exit_alert"]:
           st.error(
               f"⚠️ **撤退シグナル**：終値 ${pc['last_close']:.2f} ＜ EMA30"
@@ -384,13 +427,11 @@ with tab_pos:
                 format="%.2f",
                 key=f"exit_p_{pc['idx']}",
             )
-            exit_date_in = st.date_input(
-                "決済日", key=f"exit_d_{pc['idx']}"
-            )
+            exit_date_in = st.date_input("決済日", key=f"exit_d_{pc['idx']}")
             if st.form_submit_button(
                 "✅ 決済確定して履歴へ移動", use_container_width=True
             ):
-              realized_jpy = (
+              realized_trade_jpy = (
                   float(exit_p_in) - pc["entry"]
               ) * pc["shares"] * usdjpy
               st.session_state.closed_trades.append({
@@ -399,7 +440,7 @@ with tab_pos:
                   "shares": pc["shares"],
                   "entry": pc["entry"],
                   "exit": float(exit_p_in),
-                  "pnl_jpy": round(realized_jpy, 0),
+                  "pnl_jpy": round(realized_trade_jpy, 0),
               })
               save_json(CLOSED_FILE, st.session_state.closed_trades)
               st.session_state.positions.pop(pc["idx"])
@@ -407,36 +448,79 @@ with tab_pos:
               st.rerun()
 
 # ==========================================
-# タブ3: 確定損益管理
+# タブ3: 確定損益管理（期間指定対応）
 # ==========================================
 with tab_pnl:
-  st.markdown("#### 確定トレード成績サマリー")
-  if closed_df.empty:
+  st.markdown("#### 確定トレード成績サマリー（期間指定）")
+  if all_closed_df.empty:
     st.info("まだ確定トレードの記録はありません。")
   else:
-    pnls = closed_df["pnl_jpy"].astype(float)
-    wins = pnls[pnls > 0]
-    losses = pnls[pnls <= 0]
-    win_rate = (len(wins) / len(pnls)) * 100.0
-    pf_val = (
-        (wins.sum() / abs(losses.sum())) if losses.sum() < 0 else float("inf")
+    df_work = all_closed_df.copy()
+    df_work["dt"] = pd.to_datetime(df_work["date"], errors="coerce")
+    min_d = df_work["dt"].min().date()
+    max_d = max(df_work["dt"].max().date(), pd.Timestamp.today().date())
+
+    period_preset = st.selectbox(
+        "集計期間",
+        ["全期間", "直近1ヶ月", "直近3ヶ月", "直近1年", "カスタム指定"],
+        index=0,
     )
+    today_d = pd.Timestamp.today().date()
 
-    eq_series = capital_init + pnls.cumsum()
-    peak_series = eq_series.cummax()
-    dd_pct = float((((eq_series - peak_series) / peak_series) * 100.0).min())
+    if period_preset == "直近1ヶ月":
+      start_d, end_d = today_d - pd.Timedelta(days=30), today_d
+    elif period_preset == "直近3ヶ月":
+      start_d, end_d = today_d - pd.Timedelta(days=90), today_d
+    elif period_preset == "直近1年":
+      start_d, end_d = today_d - pd.Timedelta(days=365), today_d
+    elif period_preset == "カスタム指定":
+      dc1, dc2 = st.columns(2)
+      start_d = dc1.date_input("開始日", value=min_d, min_value=min_d, max_value=max_d)
+      end_d = dc2.date_input("終了日", value=today_d, min_value=min_d, max_value=max_d)
+    else:
+      start_d, end_d = min_d, max_d
 
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("確定損益", f"¥{pnls.sum():+,.0f}")
-    k2.metric("PF", f"{pf_val:.2f}" if np.isfinite(pf_val) else "∞")
-    k3.metric("勝率", f"{win_rate:.1f}%", f"{len(wins)}勝 / {len(losses)}敗")
-    k4.metric("最大確定DD", f"{dd_pct:.1f}%")
+    if start_d > end_d:
+      st.error("開始日は終了日以前を指定してください。")
+      filtered_df = df_work.iloc[0:0]
+    else:
+      mask = (df_work["dt"].dt.date >= start_d) & (df_work["dt"].dt.date <= end_d)
+      filtered_df = df_work[mask].sort_values("dt")
 
-    st.markdown("#### 確定トレード履歴")
-    st.dataframe(closed_df, use_container_width=True, hide_index=True)
+    st.caption(f"対象期間: **{start_d}** 〜 **{end_d}**（{len(filtered_df)}件）")
+
+    if filtered_df.empty:
+      st.info("指定した期間内に確定トレードはありません。")
+    else:
+      pnls = filtered_df["pnl_jpy"].astype(float)
+      wins = pnls[pnls > 0]
+      losses = pnls[pnls <= 0]
+      win_rate = (len(wins) / len(pnls)) * 100.0
+      pf_val = (
+          (wins.sum() / abs(losses.sum())) if losses.sum() < 0 else float("inf")
+      )
+
+      eq_series = capital_init + pnls.cumsum()
+      peak_series = eq_series.cummax()
+      dd_pct = float((((eq_series - peak_series) / peak_series) * 100.0).min())
+
+      k1, k2, k3, k4 = st.columns(4)
+      k1.metric("期間確定損益", f"¥{pnls.sum():+,.0f}")
+      k2.metric("PF", f"{pf_val:.2f}" if np.isfinite(pf_val) else "∞")
+      k3.metric("勝率", f"{win_rate:.1f}%", f"{len(wins)}勝 / {len(losses)}敗")
+      k4.metric("期間最大DD", f"{dd_pct:.1f}%")
+
+      st.markdown("#### 期間内トレード履歴")
+      disp_cols = [
+          c for c in ["date", "ticker", "shares", "entry", "exit", "pnl_jpy"]
+          if c in filtered_df.columns
+      ]
+      st.dataframe(
+          filtered_df[disp_cols], use_container_width=True, hide_index=True
+      )
 
     with st.expander("履歴データの削除・リセット"):
-      if st.button("🗑️ 確定履歴をすべて削除", type="secondary"):
+      if st.button("🗑️ 全確定履歴を削除", type="secondary"):
         st.session_state.closed_trades = []
         save_json(CLOSED_FILE, [])
         st.rerun()
