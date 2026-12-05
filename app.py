@@ -14,6 +14,19 @@ st.set_page_config(
 st.markdown("### 米国個別株33銘柄 売買＆損益管理")
 st.caption("LONG限定・SPY 200MA・20日騰落>2%・Risk 0.85%・EMA30撤退・上限2枠")
 
+with st.expander("📋 実戦ステップ＆運用ルール（必ず守る基準）", expanded=False):
+  st.markdown("""
+  **【資金配分の原則】**
+  * 50万円ずつ均等に割るのではなく、**1R（許容損失 0.85%＝100万円で8,500円）**から逆算した株数で買う。
+  * 同時保有は**最大2枠**。空き枠があっても、シグナルが出ない日は現金のまま待つ。
+
+  **【100万円への段階的ステップ】**
+  1. **準備：** 生活防衛資金と完全に分け、逆指値・撤退注文の操作を確認する。
+  2. **スモールスタート（1〜2ヶ月）：** 資金20〜30万円相当（または1Rを2,500〜3,000円程度）の極小ロットで、発注・約定ズレ・損切りに慣れる。
+  3. **段階引き上げ（10〜15トレード後）：** ルール通りに執行できたら、50万円基準 → **100万円基準（1R＝8,500円）**へ移行する。
+  4. **点検（日次・週次・月次）：** 朝3分のチェックでシグナルがなければすぐ閉じる。連敗中にルールやスライダーを勝手に変えない。
+  """)
+
 DATA_DIR = Path("portfolio_data")
 DATA_DIR.mkdir(exist_ok=True)
 POS_FILE = DATA_DIR / "positions.json"
@@ -120,7 +133,6 @@ if st.button("🔄 最新市場データを更新", use_container_width=True):
 with st.spinner("33銘柄とSPYの市場データを取得中..."):
   data = load_market_data(ALL_TICKERS)
 
-# 確定損益の全体集計（基準資金計算用）
 all_closed_df = pd.DataFrame(st.session_state.closed_trades)
 realized_pnl_jpy = (
     float(all_closed_df["pnl_jpy"].sum()) if not all_closed_df.empty else 0.0
@@ -128,7 +140,6 @@ realized_pnl_jpy = (
 current_capital_jpy = capital_init + realized_pnl_jpy
 risk_jpy = current_capital_jpy * (risk_pct / 100.0)
 
-# 地合い判定（SPY vs 200MA）
 spy_df = data.get("SPY")
 market_bull = False
 if spy_df is not None and len(spy_df) >= 200:
@@ -149,7 +160,6 @@ if spy_df is not None and len(spy_df) >= 200:
 else:
   st.warning("SPYの200日線算出に必要なデータ日数が不足しています。")
 
-# 保有中ポジションの含み損益・撤退判定計算
 unrealized_total_jpy = 0.0
 pos_cards = []
 held_tickers = set()
@@ -214,9 +224,6 @@ tab_sig, tab_pos, tab_pnl = st.tabs(
     ["📡 新規シグナル", "📦 保有中管理", "📊 確定損益管理"]
 )
 
-# ==========================================
-# タブ1: 新規シグナル
-# ==========================================
 with tab_sig:
   open_slots = max(int(max_positions) - len(st.session_state.positions), 0)
   signals = []
@@ -322,9 +329,6 @@ with tab_sig:
       hide_index=True,
   )
 
-# ==========================================
-# タブ2: 保有中管理（初期SL自動計算）
-# ==========================================
 with tab_pos:
   st.markdown("#### 保有ポジションの追加（初期SL自動計算）")
   add_sym = st.selectbox("銘柄を選択", STOCKS, key="select_add_sym")
@@ -343,7 +347,6 @@ with tab_pos:
     default_atr = 2.0
 
   auto_stop_dist = max(default_atr * atr_mult, 0.01)
-  auto_sl = round(max(default_entry - auto_stop_dist, 0.01), 2)
   auto_shares = max(int(risk_jpy // (auto_stop_dist * usdjpy)), 1)
 
   st.caption(
@@ -364,7 +367,6 @@ with tab_pos:
         "株数", min_value=1, value=int(auto_shares), step=1
     )
 
-    # 約定単価が変わった場合も「約定単価 - 最新ATR×倍率」を自動算出して初期値に反映
     recalc_sl = round(max(float(add_entry) - auto_stop_dist, 0.01), 2)
     add_sl = st.number_input(
         "初期損切りSL ($) ※自動計算値（必要なら微調整可）",
@@ -447,9 +449,6 @@ with tab_pos:
               save_json(POS_FILE, st.session_state.positions)
               st.rerun()
 
-# ==========================================
-# タブ3: 確定損益管理（期間指定対応）
-# ==========================================
 with tab_pnl:
   st.markdown("#### 確定トレード成績サマリー（期間指定）")
   if all_closed_df.empty:
@@ -475,8 +474,12 @@ with tab_pnl:
       start_d, end_d = today_d - pd.Timedelta(days=365), today_d
     elif period_preset == "カスタム指定":
       dc1, dc2 = st.columns(2)
-      start_d = dc1.date_input("開始日", value=min_d, min_value=min_d, max_value=max_d)
-      end_d = dc2.date_input("終了日", value=today_d, min_value=min_d, max_value=max_d)
+      start_d = dc1.date_input(
+          "開始日", value=min_d, min_value=min_d, max_value=max_d
+      )
+      end_d = dc2.date_input(
+          "終了日", value=today_d, min_value=min_d, max_value=max_d
+      )
     else:
       start_d, end_d = min_d, max_d
 
@@ -484,7 +487,9 @@ with tab_pnl:
       st.error("開始日は終了日以前を指定してください。")
       filtered_df = df_work.iloc[0:0]
     else:
-      mask = (df_work["dt"].dt.date >= start_d) & (df_work["dt"].dt.date <= end_d)
+      mask = (df_work["dt"].dt.date >= start_d) & (
+          df_work["dt"].dt.date <= end_d
+      )
       filtered_df = df_work[mask].sort_values("dt")
 
     st.caption(f"対象期間: **{start_d}** 〜 **{end_d}**（{len(filtered_df)}件）")
@@ -512,7 +517,8 @@ with tab_pnl:
 
       st.markdown("#### 期間内トレード履歴")
       disp_cols = [
-          c for c in ["date", "ticker", "shares", "entry", "exit", "pnl_jpy"]
+          c
+          for c in ["date", "ticker", "shares", "entry", "exit", "pnl_jpy"]
           if c in filtered_df.columns
       ]
       st.dataframe(
