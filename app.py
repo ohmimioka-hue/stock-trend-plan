@@ -516,4 +516,41 @@ with tab_pnl:
       )
       filtered_df = df_work[mask].sort_values("dt")
 
-    st.caption(f"
+    st.caption(f"対象期間: **{start_d}** 〜 **{end_d}**（{len(filtered_df)}件）")
+
+    if filtered_df.empty:
+      st.info("指定した期間内に確定トレードはありません。")
+    else:
+      pnls = filtered_df["pnl_jpy"].astype(float)
+      wins = pnls[pnls > 0]
+      losses = pnls[pnls <= 0]
+      win_rate = (len(wins) / len(pnls)) * 100.0
+      pf_val = (
+          (wins.sum() / abs(losses.sum())) if losses.sum() < 0 else float("inf")
+      )
+
+      eq_series = capital_init + pnls.cumsum()
+      peak_series = eq_series.cummax()
+      dd_pct = float((((eq_series - peak_series) / peak_series) * 100.0).min())
+
+      k1, k2, k3, k4 = st.columns(4)
+      k1.metric("期間確定損益", f"¥{pnls.sum():+,.0f}")
+      k2.metric("PF", f"{pf_val:.2f}" if np.isfinite(pf_val) else "∞")
+      k3.metric("勝率", f"{win_rate:.1f}%", f"{len(wins)}勝 / {len(losses)}敗")
+      k4.metric("期間最大DD", f"{dd_pct:.1f}%")
+
+      st.markdown("#### 期間内トレード履歴")
+      disp_cols = [
+          c
+          for c in ["date", "ticker", "shares", "entry", "exit", "pnl_jpy"]
+          if c in filtered_df.columns
+      ]
+      st.dataframe(
+          filtered_df[disp_cols], use_container_width=True, hide_index=True
+      )
+
+    with st.expander("履歴データの削除・リセット"):
+      if st.button("🗑️ 全確定履歴を削除", type="secondary"):
+        st.session_state.closed_trades = []
+        save_json(CLOSED_FILE, [])
+        st.rerun()
