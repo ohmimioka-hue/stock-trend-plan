@@ -60,6 +60,21 @@ def calc_atr14_series(df: pd.DataFrame) -> pd.Series:
   return tr.rolling(14).mean()
 
 
+def calc_position_shares(
+    entry_price: float,
+    stop_price: float,
+    risk_jpy: float,
+    usd_jpy: float,
+) -> tuple[int, float]:
+  stop_dist_usd = entry_price - stop_price
+  if stop_dist_usd <= 0.01 or usd_jpy <= 0:
+    return 0, 0.0
+  loss_per_share_jpy = stop_dist_usd * usd_jpy
+  shares = int(risk_jpy // loss_per_share_jpy)
+  actual_risk_jpy = shares * loss_per_share_jpy
+  return max(shares, 0), actual_risk_jpy
+
+
 if "positions" not in st.session_state:
   st.session_state.positions = load_json(POS_FILE, [])
 if "closed_trades" not in st.session_state:
@@ -248,8 +263,8 @@ with tab_sig:
         continue
 
       stop_dist_usd = max(atr14 * atr_mult, 0.01)
-      stop_price = last_close - stop_dist_usd
-      shares = int(risk_jpy // (stop_dist_usd * usdjpy))
+      stop_price = max(last_close - stop_dist_usd, 0.01)
+      shares, _ = calc_position_shares(last_close, stop_price, risk_jpy, usdjpy)
       notional_jpy = int(shares * last_close * usdjpy)
 
       qualified = (ret_20d > min_ret_20d) and (last_close > ema20)
@@ -282,7 +297,7 @@ with tab_sig:
           "20日高値($)": round(h20, 2),
           "EMA30($)": round(ema30, 2),
           "SL($)": round(stop_price, 2),
-          "株数": shares,
+          "自動株数": shares,
           "状態": (
               "LONG"
               if is_signal
@@ -311,7 +326,7 @@ with tab_sig:
             f" {s['ret_20d']:+.1f}%）"
         )
         c1, c2 = st.columns(2)
-        c1.metric("試し玉株数", f"{s['shares']} 株", f"約 ¥{s['notional']:,}")
+        c1.metric("自動計算株数", f"{s['shares']} 株", f"約 ¥{s['notional']:,}")
         c2.metric(
             "目安価格 / 自動SL", f"${s['close']:.2f}", f"SL: ${s['stop']:.2f}"
         )
@@ -330,7 +345,7 @@ with tab_sig:
   )
 
 with tab_pos:
-  st.markdown("#### 保有ポジションの追加（初期SL自動計算）")
+  st.markdown("#### 保有ポジションの追加（SL・株数ともに自動計算）")
   add_sym = st.selectbox("銘柄を選択", STOCKS, key="select_add_sym")
   sym_df = data.get(add_sym)
   default_entry = (
@@ -347,49 +362,58 @@ with tab_pos:
     default_atr = 2.0
 
   auto_stop_dist = max(default_atr * atr_mult, 0.01)
-  auto_shares = max(int(risk_jpy // (auto_stop_dist * usdjpy)), 1)
+  default_sl = round(max(default_entry - auto_stop_dist, 0.01), 2)
 
-  st.caption(
-      f"最新14日ATR: **${default_atr:.2f}** × {atr_mult}倍 ＝ 損切り幅"
-      f" **${auto_stop_dist:.2f}**（1R目安株数: {auto_shares}株）"
+  c_in1, c_in2 = st.columns(2)
+  input_entry = c_in1.number_input(
+      "約定単価 ($)",
+      min_value=0.01,
+      value=float(default_entry),
+      step=0.01,
+      format="%.2f",
+      key="pos_entry_input",
+  )
+  # 約定単価を変えたら、初期SLも「約定単価 - (ATR×倍率)」で自動追従
+  dynamic_auto_sl = round(max(float(input_entry) - auto_stop_dist, 0.01), 2)
+  input_sl = c_in2.number_input(
+      "初期損切りSL ($)",
+      min_value=0.01,
+      value=float(dynamic_auto_sl),
+      step=0.01,
+      format="%.2f",
+      key="pos_sl_input",
   )
 
-  with st.form("add_pos_form", clear_on_submit=True):
-    fc1, fc2 = st.columns(2)
-    add_entry = fc1.number_input(
-        "約定単価 ($)",
-        min_value=0.01,
-        value=float(default_entry),
-        step=0.01,
-        format="%.2f",
+  calc_shares, calc_risk_jpy = calc_position_shares(
+      float(input_entry), float(input_sl), risk_jpy, usdjpy
+  )
+  calc_notional_jpy = int(calc_shares * float(input_entry) * usdjpy)
+
+  if calc_shares > 0:
+    st.success(
+        f"**自動計算 適正株数：{calc_shares} 株**（想定建玉 約¥{calc_notional_jpy:,} ／ 損切り時リスク 約¥{calc_risk_jpy:,.0f} / 上限¥{risk_jpy:,.0f}）"
     )
-    add_shares = fc2.number_input(
-        "株数", min_value=1, value=int(auto_shares), step=1
+  else:
+    st.warning(
+        f"1株あたりの損失額が1R上限（¥{risk_jpy:,.0f}）を超えるため、適正株数は0株です（資金・リスク設定またはSLを確認してください）。"
     )
 
-    recalc_sl = round(max(float(add_entry) - auto_stop_dist, 0.01), 2)
-    add_sl = st.number_input(
-        "初期損切りSL ($) ※自動計算値（必要なら微調整可）",
-        min_value=0.01,
-        value=float(recalc_sl),
-        step=0.01,
-        format="%.2f",
-    )
-
-    if st.form_submit_button("➕ 保有ポジションを登録", use_container_width=True):
-      if len(st.session_state.positions) >= max_positions:
-        st.error(f"同時保有上限（{max_positions}枠）を超えています。")
-      elif add_sym in held_tickers:
-        st.error(f"{add_sym} はすでに保有リストにあります。")
-      else:
-        st.session_state.positions.append({
-            "ticker": add_sym,
-            "shares": int(add_shares),
-            "entry_price": float(add_entry),
-            "stop_price": float(add_sl),
-        })
-        save_json(POS_FILE, st.session_state.positions)
-        st.rerun()
+  if st.button("➕ 自動計算株数で保有登録する", use_container_width=True):
+    if len(st.session_state.positions) >= max_positions:
+      st.error(f"同時保有上限（{max_positions}枠）を超えています。")
+    elif add_sym in held_tickers:
+      st.error(f"{add_sym} はすでに保有リストにあります。")
+    elif calc_shares <= 0:
+      st.error("適正株数が0株のため登録できません。")
+    else:
+      st.session_state.positions.append({
+          "ticker": add_sym,
+          "shares": int(calc_shares),
+          "entry_price": float(input_entry),
+          "stop_price": float(input_sl),
+      })
+      save_json(POS_FILE, st.session_state.positions)
+      st.rerun()
 
   st.markdown("#### 現在の保有中ポジション")
   if not pos_cards:
@@ -492,41 +516,4 @@ with tab_pnl:
       )
       filtered_df = df_work[mask].sort_values("dt")
 
-    st.caption(f"対象期間: **{start_d}** 〜 **{end_d}**（{len(filtered_df)}件）")
-
-    if filtered_df.empty:
-      st.info("指定した期間内に確定トレードはありません。")
-    else:
-      pnls = filtered_df["pnl_jpy"].astype(float)
-      wins = pnls[pnls > 0]
-      losses = pnls[pnls <= 0]
-      win_rate = (len(wins) / len(pnls)) * 100.0
-      pf_val = (
-          (wins.sum() / abs(losses.sum())) if losses.sum() < 0 else float("inf")
-      )
-
-      eq_series = capital_init + pnls.cumsum()
-      peak_series = eq_series.cummax()
-      dd_pct = float((((eq_series - peak_series) / peak_series) * 100.0).min())
-
-      k1, k2, k3, k4 = st.columns(4)
-      k1.metric("期間確定損益", f"¥{pnls.sum():+,.0f}")
-      k2.metric("PF", f"{pf_val:.2f}" if np.isfinite(pf_val) else "∞")
-      k3.metric("勝率", f"{win_rate:.1f}%", f"{len(wins)}勝 / {len(losses)}敗")
-      k4.metric("期間最大DD", f"{dd_pct:.1f}%")
-
-      st.markdown("#### 期間内トレード履歴")
-      disp_cols = [
-          c
-          for c in ["date", "ticker", "shares", "entry", "exit", "pnl_jpy"]
-          if c in filtered_df.columns
-      ]
-      st.dataframe(
-          filtered_df[disp_cols], use_container_width=True, hide_index=True
-      )
-
-    with st.expander("履歴データの削除・リセット"):
-      if st.button("🗑️ 全確定履歴を削除", type="secondary"):
-        st.session_state.closed_trades = []
-        save_json(CLOSED_FILE, [])
-        st.rerun()
+    st.caption(f"
