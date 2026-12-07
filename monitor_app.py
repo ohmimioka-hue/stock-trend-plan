@@ -1,6 +1,4 @@
 
-
-2026年12月7日(月) 9:04 茂崎 悟司 / Satoshi Mozaki <mozaki426@mec-np.com>:
 # app.py  —  テーマ集中トレード 指示書ver.1.0 対応(Streamlit版)
 
 # 起動: streamlit run app.py
