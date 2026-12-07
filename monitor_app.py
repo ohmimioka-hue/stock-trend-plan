@@ -27,48 +27,127 @@ NEWS_MIN = 5           # ニュース増加と見なす最低件数
 POS_WORDS = ["最高値", "上昇", "急伸", "好調", "上方修正", "増額", "受注", "拡大", "高騰", "買い", "最高益", "増益"]
 NEG_WORDS = ["下落", "急落", "下方修正", "減益", "不祥事", "懸念", "売り", "失速", "暴落", "規制", "赤字", "不正"]
 
-# テーマ名: (ニュース検索語, [(ティッカー, 名称, 根拠, 高ボラ)])  ← 銘柄は例。自由に編集してください
+# テーマ名: (ニュース検索語, [(ティッカー, 名称, 根拠, 高ボラ)])
+# ★銘柄は私（Claude）が選んだ案です。証券アプリのテーマ構成と必ず照合し、自由に編集してください。
+# 日本株は 4498.T、米国株は PANW の形式。どのテーマも6銘柄以上。
 THEMES = {
-    "耐量子暗号・サイバーセキュリティ": ("サイバーセキュリティ 耐量子暗号", [
+    "サイバーセキュリティ": ("サイバーセキュリティ 株", [
+        ("3762.T", "テクマトリックス", "セキュリティ流動性高", False),
+        ("3692.T", "FFRIセキュリティ", "国産セキュリティ代表", False),
+        ("4288.T", "アズジェント", "セキュリティ専業", False),
+        ("4704.T", "トレンドマイクロ", "セキュリティ大手", False),
+        ("2326.T", "デジタルアーツ", "Webセキュリティ", False),
+        ("4493.T", "サイバーセキュリティクラウド", "WAF", True),
+        ("3857.T", "ラック", "セキュリティ運用", False),
+        ("PANW", "Palo Alto Networks", "業界大手", False),
+        ("CRWD", "CrowdStrike", "業界最大手", False),
+        ("FTNT", "Fortinet", "FW大手", False),
+        ("ZS", "Zscaler", "クラウドセキュリティ", False),
+        ("S", "SentinelOne", "決算+自社株買い", False)]),
+    "耐量子計算機暗号": ("耐量子暗号 PQC", [
         ("4498.T", "サイバートラスト", "電子認証・PQC一番手", False),
         ("3788.T", "GMOグローバルサイン・HD", "電子証明書大手", False),
-        ("3762.T", "テクマトリックス", "セキュリティ流動性高", False),
-        ("4288.T", "アズジェント", "セキュリティ専業", False),
         ("3692.T", "FFRIセキュリティ", "国産セキュリティ代表", False),
+        ("4288.T", "アズジェント", "セキュリティ専業", False),
+        ("6702.T", "富士通", "量子耐性暗号を研究", False),
+        ("6701.T", "NEC", "暗号・セキュリティ", False),
         ("PANW", "Palo Alto Networks", "PQC対応一番手", False),
-        ("S", "SentinelOne", "決算+自社株買い", False),
         ("NET", "Cloudflare", "PQC標準搭載", False),
-        ("CRWD", "CrowdStrike", "業界最大手", False),
-        ("FTNT", "Fortinet", "FW大手", False)]),
+        ("IBM", "IBM", "PQC標準化に貢献", False)]),
     "半導体": ("半導体 株", [
         ("8035.T", "東京エレクトロン", "製造装置大手", False),
         ("6857.T", "アドバンテスト", "テスタ首位", False),
         ("6146.T", "ディスコ", "切断・研削", False),
         ("7735.T", "SCREEN HD", "洗浄装置", False),
+        ("6920.T", "レーザーテック", "検査装置", True),
+        ("6723.T", "ルネサスエレクトロニクス", "車載半導体", False),
+        ("3436.T", "SUMCO", "ウエハ", False),
         ("NVDA", "NVIDIA", "AI半導体", False),
-        ("TSM", "TSMC", "受託製造", False)]),
-    "AI・データセンター電力": ("データセンター 電力 AI", [
+        ("TSM", "TSMC", "受託製造", False),
+        ("AVGO", "Broadcom", "AI向け通信半導体", False)]),
+    "量子コンピューター": ("量子コンピューター 株", [
+        ("IONQ", "IonQ", "量子専業", True),
+        ("RGTI", "Rigetti Computing", "量子専業", True),
+        ("QBTS", "D-Wave Quantum", "量子アニーリング", True),
+        ("QUBT", "Quantum Computing Inc", "量子専業", True),
+        ("IBM", "IBM", "量子大手", False),
+        ("6702.T", "富士通", "国産量子コンピューター", False),
+        ("6701.T", "NEC", "量子アニーリング", False),
+        ("3687.T", "フィックスターズ", "量子ソフト", True)]),
+    "レアアース": ("レアアース 株", [
+        ("MP", "MP Materials", "米国のレアアース", True),
+        ("5714.T", "DOWA HD", "非鉄・リサイクル", False),
+        ("5713.T", "住友金属鉱山", "非鉄大手", False),
+        ("5706.T", "三井金属", "非鉄・電子材料", False),
+        ("5711.T", "三菱マテリアル", "非鉄", False),
+        ("8002.T", "丸紅", "商社・資源", False),
+        ("8058.T", "三菱商事", "商社・資源", False)]),
+    "フィジカルAI": ("フィジカルAI ロボット 株", [
+        ("6954.T", "ファナック", "産業ロボット", False),
+        ("6506.T", "安川電機", "ロボット・モーター", False),
+        ("6861.T", "キーエンス", "センサー", False),
+        ("6324.T", "ハーモニック・ドライブ・システムズ", "減速機", True),
+        ("6383.T", "ダイフク", "物流自動化", False),
+        ("6645.T", "オムロン", "制御機器", False),
+        ("TSLA", "Tesla", "ヒューマノイド", False),
+        ("NVDA", "NVIDIA", "ロボット向けAI", False)]),
+    "人工知能": ("人工知能 AI 株", [
+        ("9984.T", "ソフトバンクグループ", "AI投資", True),
+        ("3993.T", "PKSHA Technology", "AIソフト", True),
+        ("6702.T", "富士通", "AI・IT", False),
+        ("6701.T", "NEC", "AI・IT", False),
+        ("MSFT", "Microsoft", "AI大手", False),
+        ("GOOGL", "Alphabet", "AI大手", False),
+        ("PLTR", "Palantir", "AIソフト", True),
+        ("NVDA", "NVIDIA", "AI半導体", False)]),
+    "データセンター": ("データセンター 株 電力", [
         ("5803.T", "フジクラ", "光ファイバー", True),
         ("5801.T", "古河電気工業", "電線・光", False),
+        ("1942.T", "関電工", "電気設備工事", False),
+        ("1951.T", "協和エクシオ", "通信設備工事", False),
         ("6501.T", "日立製作所", "電力・IT", False),
-        ("6503.T", "三菱電機", "電機", False),
-        ("VRT", "Vertiv", "DC電源・冷却", False)]),
+        ("9432.T", "NTT", "データセンター", False),
+        ("VRT", "Vertiv", "DC電源・冷却", False),
+        ("EQIX", "Equinix", "DC運営", False)]),
     "防衛": ("防衛 株 防衛費", [
         ("7011.T", "三菱重工業", "防衛最大手", False),
         ("7013.T", "IHI", "エンジン", False),
         ("7012.T", "川崎重工業", "航空・艦艇", False),
-        ("6503.T", "三菱電機", "誘導武器・電子", False)]),
+        ("6503.T", "三菱電機", "誘導武器・電子", False),
+        ("6701.T", "NEC", "防衛電子", False),
+        ("6208.T", "石川製作所", "防衛関連の小型株", True)]),
+    "核融合発電": ("核融合 発電 株", [
+        ("5801.T", "古河電気工業", "超電導線材", False),
+        ("5802.T", "住友電気工業", "超電導線材", False),
+        ("7011.T", "三菱重工業", "ITER関連", False),
+        ("6330.T", "東洋エンジニアリング", "エンジニアリング", True),
+        ("6366.T", "千代田化工建設", "エンジニアリング", True),
+        ("1963.T", "日揮ホールディングス", "エンジニアリング", False),
+        ("6501.T", "日立製作所", "電力設備", False)]),
+    "ドローン": ("ドローン 株", [
+        ("6232.T", "ACSL", "国産ドローン", True),
+        ("5597.T", "ブルーイノベーション", "ドローン運用", True),
+        ("6701.T", "NEC", "ドローン・防衛", False),
+        ("AVAV", "AeroVironment", "米国ドローン大手", False),
+        ("KTOS", "Kratos Defense", "無人機", True),
+        ("RCAT", "Red Cat Holdings", "ドローン", True)]),
     "銀行・金利上昇": ("銀行株 金利", [
         ("8306.T", "三菱UFJ", "メガバンク", False),
         ("8316.T", "三井住友FG", "メガバンク", False),
         ("8411.T", "みずほFG", "メガバンク", False),
-        ("8308.T", "りそなHD", "銀行", False)]),
+        ("8308.T", "りそなHD", "銀行", False),
+        ("8309.T", "三井住友トラストHD", "信託銀行", False),
+        ("7186.T", "コンコルディアFG", "地方銀行", False),
+        ("8331.T", "千葉銀行", "地方銀行", False)]),
     "資源・エネルギー": ("原油 資源株 商社", [
         ("1605.T", "INPEX", "石油開発", False),
         ("5020.T", "ENEOS", "石油元売り", False),
+        ("5019.T", "出光興産", "石油元売り", False),
+        ("1662.T", "石油資源開発", "石油開発", False),
         ("8058.T", "三菱商事", "商社", False),
         ("8031.T", "三井物産", "商社", False)]),
 }
+assert all(len(v[1]) >= 6 for v in THEMES.values())
 
 
 # ===== データ取得・指標 =====
@@ -154,16 +233,20 @@ def theme_news(query: str):
                                      timeout=10).read()
         now = datetime.now(timezone.utc)
         recent = prev = pos = neg = 0
+        heads = []
         for it in ET.fromstring(raw).iter("item"):
             title = re.sub(r"\s", "", it.findtext("title") or "")
-            age = now - parsedate_to_datetime(it.findtext("pubDate"))
+            when = parsedate_to_datetime(it.findtext("pubDate"))
+            age = now - when
+            heads.append((when, it.findtext("title") or "", it.findtext("source") or "", it.findtext("link") or ""))
             if age <= timedelta(days=7):
                 recent += 1
                 pos += sum(w in title for w in POS_WORDS)
                 neg += sum(w in title for w in NEG_WORDS)
             elif age <= timedelta(days=14):
                 prev += 1
-        return dict(recent=recent, prev=prev, pos=pos, neg=neg)
+        heads.sort(key=lambda h: h[0], reverse=True)
+        return dict(recent=recent, prev=prev, pos=pos, neg=neg, heads=heads[:5])
     except Exception:
         return None
 
@@ -207,14 +290,16 @@ with tab0:
     st.caption("株価の動き（25日線の上にいる銘柄の割合・20日騰落率・出来高の増加）で強さを出し、"
                "ニュースの件数と語句で確認します。基準値は仮置きで、未検証です。")
     show_all = st.checkbox("弱いテーマも表示", False)
+    pick = st.multiselect("更新するテーマ（多いほど時間がかかります）", list(THEMES), default=list(THEMES))
     if st.button("テーマ強度を更新", type="primary"):
-        res = {}
-        with st.spinner("取得中…（初回は1〜2分かかります）"):
-            for name, (q, items) in THEMES.items():
+        res = dict(st.session_state.get("themes", {}))
+        with st.spinner("取得中…（初回は数分かかります）"):
+            for name in pick:
+                q, items = THEMES[name]
                 p = theme_price_stats([i[0] for i in items], asof, jump_limit)
                 nw = theme_news(q) if not asof else None  # 基準日指定時は過去ニュースを取れない
                 lv, pts, note = judge(p, nw)
-                res[name] = dict(level=lv, pts=pts, note=note, p=p)
+                res[name] = dict(level=lv, pts=pts, note=note, p=p, news=nw)
         st.session_state["themes"] = res
     res = st.session_state.get("themes")
     if res:
@@ -233,6 +318,14 @@ with tab0:
             st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
         else:
             st.info("強・中のテーマはありません。")
+        for name, r in res.items():
+            if r["level"] in ("強", "中") or show_all:
+                with st.expander(f"{name}（{r['level']}）のニュース"):
+                    heads = (r.get("news") or {}).get("heads") or []
+                    if not heads:
+                        st.write("ニュースを取得できませんでした。")
+                    for when, title, src, link in heads:
+                        st.markdown(f"- {when.astimezone().strftime('%m/%d')} [{title.replace('[', '(').replace(']', ')')}]({link})" + (f"（{src}）" if src else ""))
         st.caption("強=株価の3条件すべて+ニュースが悪くない。中=2条件、または強でもニュース不明・悪材料多め。"
                    "ニュースの語句判定は見出しの単純な数え上げで、精度は低めです。")
 
